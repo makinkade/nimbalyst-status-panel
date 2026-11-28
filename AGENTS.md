@@ -35,7 +35,7 @@ instead of disappearing.
 - License: MIT, © 2026 Mark Kinkade.
 - Extension id: `com.mkinkade.status-panel`. Preserve it: changing it breaks
   update matching.
-- Current version at the time of this briefing: `0.1.7`.
+- Current version at the time of this briefing: `0.2.0`.
 - Default branch: `master`. Work has been committed directly to master.
 - `Ctrl+Shift+S` toggles the panel through
   `com.mkinkade.status-panel.status-line.toggle`.
@@ -248,7 +248,7 @@ Preserve these rules:
 
 ## Release rules
 
-The git tag (currently `v0.1.7`), `manifest.json` `version`, and `package.json`
+The git tag (currently `v0.2.0`), `manifest.json` `version`, and `package.json`
 `version` must agree. Both the workflow and `npm run package` refuse to run when
 they disagree. Bump all three together, and add a `marketplace.changelog` line in
 `manifest.json`; it becomes the release notes.
