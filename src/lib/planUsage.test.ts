@@ -460,3 +460,32 @@ describe('auth boundaries and explicit failures (GET-223)', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 });
+
+describe('sign-in state from the credentials file (GET-242)', () => {
+  it.each([
+    ['a token', JSON.stringify({ claudeAiOauth: { accessToken: 'oauth-token' } }), 'signed-in'],
+    ['a token behind a BOM', '\uFEFF' + JSON.stringify({ claudeAiOauth: { accessToken: 'oauth-token' } }), 'signed-in'],
+    ['no claudeAiOauth entry', JSON.stringify({}), 'signed-out'],
+    ['an empty token', JSON.stringify({ claudeAiOauth: { accessToken: '' } }), 'signed-out'],
+    ['an empty file', '', 'unknown'],
+    ['a half-written file', '{"claudeAiOauth": {"acc', 'unknown'],
+    ['a non-object document', '[]', 'unknown'],
+  ])('reads %s as %s', async (_label, content, expected) => {
+    files[CREDENTIALS_FILE] = content;
+    const { readClaudeSignIn } = await loadClient();
+    expect(await readClaudeSignIn()).toBe(expected);
+  });
+
+  it('treats a missing file as unknown, not signed out: a Keychain-only login has no file', async () => {
+    const { readClaudeSignIn } = await loadClient();
+    expect(await readClaudeSignIn()).toBe('unknown');
+  });
+
+  it('reads one local file and never reaches the network or the login channel', async () => {
+    seedCredentials();
+    const { readClaudeSignIn } = await loadClient();
+    await readClaudeSignIn();
+    expect(mockInvoke.mock.calls.map(([channel]) => channel)).toEqual(['read-global-claude-file']);
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+});

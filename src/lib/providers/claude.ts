@@ -1,6 +1,6 @@
-import { getUsage, invokeQuiet, on } from '../ipc';
+import { getUsage, on } from '../ipc';
 import type { ClaudeUsage } from '../ipc';
-import { fetchPlanUsageResult, invalidatePlanUsage } from '../planUsage';
+import { fetchPlanUsageResult, invalidatePlanUsage, readClaudeSignIn } from '../planUsage';
 import type { PlanUsage } from '../planUsage';
 import type { AccountAdapter } from '../providerAdapters';
 import { measured, missing, type AccountUsage, type Reading, type ReadingScope,
@@ -96,17 +96,16 @@ export const claudeAccountAdapter: AccountAdapter = {
   scope: (workspacePath) => ({ kind: 'account', provider: 'claude-code', workspacePath,
     accountId: null, configSource: 'host-claude-config', association: 'unbound' }),
   async identity() {
-    // A change detector, not a session-account binding. The source has no stable
-    // account ID. Never put this private revision in the status model/storage.
-    const status = await invokeQuiet<Record<string, unknown>>('claude-code:check-login');
-    const authenticated = typeof status?.isLoggedIn === 'boolean'
-      ? status.isLoggedIn && status.isExpired !== true : null;
-    return { accountId: null, authenticated,
-      revision: authenticated === null ? null : JSON.stringify([
-        authenticated, status?.isExpired === true,
-        typeof status?.email === 'string' ? status.email : null,
-        typeof status?.organization === 'string' ? status.organization : null,
-      ]) };
+    // A change detector, not a session-account binding. The credentials file has
+    // no account ID, so only sign-in/sign-out transitions are seen here; a direct
+    // switch between accounts surfaces at the next usage fetch (GET-242).
+    //
+    // Never call `claude-code:check-login` from here or anywhere else: the host
+    // handler starts an agent session with an empty prompt and never stops it,
+    // and 0.2.0 started one every couple of minutes by calling it on a timer.
+    const state = await readClaudeSignIn();
+    return { accountId: null, revision: state === 'unknown' ? null : state,
+      authenticated: state === 'unknown' ? null : state === 'signed-in' };
   },
   async collect(scope, signal) {
     const result = await fetchPlanUsageResult();

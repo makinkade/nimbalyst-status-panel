@@ -2,9 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PlanResult } from '../planUsage';
 import type { ReadingScope } from '../statusModel';
 
-const mocks = vi.hoisted(() => ({ plan: vi.fn(), host: vi.fn(), login: vi.fn(), on: vi.fn(), invalidate: vi.fn() }));
-vi.mock('../ipc', () => ({ getUsage: mocks.host, invokeQuiet: mocks.login, on: mocks.on }));
-vi.mock('../planUsage', () => ({ fetchPlanUsageResult: mocks.plan, invalidatePlanUsage: mocks.invalidate }));
+const mocks = vi.hoisted(() => ({ plan: vi.fn(), host: vi.fn(), signIn: vi.fn(), invoke: vi.fn(), on: vi.fn(), invalidate: vi.fn() }));
+vi.mock('../ipc', () => ({ getUsage: mocks.host, invokeQuiet: mocks.invoke, on: mocks.on }));
+vi.mock('../planUsage', () => ({ fetchPlanUsageResult: mocks.plan, invalidatePlanUsage: mocks.invalidate,
+  readClaudeSignIn: mocks.signIn }));
 const scope: ReadingScope = { kind: 'account', provider: 'claude-code', workspacePath: '/workspace',
   accountId: null, configSource: 'host-claude-config', association: 'unbound' };
 const read = async () => (await import('./claude')).claudeAccountAdapter.collect(scope, new AbortController().signal);
@@ -55,17 +56,24 @@ describe('Claude account adapter failure semantics', () => {
     expect(await read()).toMatchObject({ state: 'stale', observedAt: null, source: 'claude-host' });
   });
 
-  it('uses private login fields only as a change detector, never as an account/session binding', async () => {
-    mocks.login.mockResolvedValue({ isLoggedIn: true, email: 'private@example.test', organization: 'private-org',
-      subscriptionType: 'Pro', token: 'must-not-be-retained' });
+  it.each([
+    ['signed-in', { authenticated: true, revision: 'signed-in' }],
+    ['signed-out', { authenticated: false, revision: 'signed-out' }],
+    ['unknown', { authenticated: null, revision: null }],
+  ] as const)('reports %s from the credentials file as a change detector, never an account binding', async (state, expected) => {
+    mocks.signIn.mockResolvedValue(state);
     const { claudeAccountAdapter } = await import('./claude');
-    const identity = await claudeAccountAdapter.identity!();
-    expect(identity).toMatchObject({ authenticated: true, accountId: null });
-    expect(identity.revision).toContain('private@example.test');
-    expect(identity.revision).not.toContain('must-not-be-retained');
+    expect(await claudeAccountAdapter.identity!()).toEqual({ accountId: null, ...expected });
     expect(claudeAccountAdapter.scope('/workspace')).toMatchObject({ accountId: null, association: 'unbound' });
-    mocks.login.mockResolvedValue({ isLoggedIn: true, isExpired: true });
-    expect((await claudeAccountAdapter.identity!()).authenticated).toBe(false);
+  });
+
+  it('never invokes claude-code:check-login, which starts an unattended agent session (GET-242)', async () => {
+    mocks.signIn.mockResolvedValue('signed-in');
+    mocks.plan.mockResolvedValue({ usage: { timestamp: new Date().toISOString(), fiveHour: 1 }, failure: null } satisfies PlanResult);
+    const { claudeAccountAdapter } = await import('./claude');
+    await claudeAccountAdapter.identity!();
+    await read();
+    expect(mocks.invoke).not.toHaveBeenCalled();
   });
 
   it('suppresses a pre-auth-change host cache and delegates shared-client invalidation', async () => {

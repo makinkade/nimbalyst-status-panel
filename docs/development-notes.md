@@ -74,7 +74,7 @@ src/
 | Permission mode | `workspace:get-state` → `agentPermissions` first; `app-settings:get("agentPermissionMode")` is a legacy fallback. This is workspace policy, not a session's effective restrictions. |
 | Branch / dirty | `git:is-repo`, `git:branches`, `git:get-uncommitted-files`; failed detection/counts stay unknown, distinct from no repo/clean |
 | Tokens | `session.metadata.tokenUsage` |
-| Claude plan usage | `api.anthropic.com/api/oauth/usage`, falling back to `claude-usage:get()` |
+| Claude plan usage | `api.anthropic.com/api/oauth/usage`, falling back to `claude-usage:get()`; sign-in state from `.credentials.json`, never `claude-code:check-login` (GET-242) |
 | Codex allowance | `openai-codex:check-login` then `codex-usage:refresh`, plus usage/auth events; explicitly unbound and unknown-age, never the old singleton getter or global file fallback |
 
 ### Plan usage
@@ -256,7 +256,7 @@ The host capability registry says Claude Code/Codex report `context-window`; Cop
 
 ### Account and allowance contracts
 
-**S8 — Claude account.** `claude-code:check-login()` returns login booleans and, on success, `email`, `organization`, `subscriptionType`, and optional token/API-key source fields. Failure returns booleans with optional `error`; it does not return the credential itself. The probe observed Claude Pro and redacted account details. `claude-code:check-installation()` returns `{ installed, version }`. The account handler uses a short SDK account-info query; it is not a session-account binding and should not run on every status tick. No reliable account-change refresh event was established for this integration, so re-check identity at an appropriate account boundary and invalidate uncertain ownership. Main lines 290641/290657.
+**S8 — Claude account.** *Superseded by GET-242: the panel no longer calls this channel, because the handler starts an unattended agent session on every call. See the GET-242 section at the end.* `claude-code:check-login()` returns login booleans and, on success, `email`, `organization`, `subscriptionType`, and optional token/API-key source fields. Failure returns booleans with optional `error`; it does not return the credential itself. The probe observed Claude Pro and redacted account details. `claude-code:check-installation()` returns `{ installed, version }`. The account handler uses a short SDK account-info query; it is not a session-account binding and should not run on every status tick. No reliable account-change refresh event was established for this integration, so re-check identity at an appropriate account boundary and invalidate uncertain ownership. Main lines 290641/290657.
 
 **S9 — Codex account.** `openai-codex:check-login()` returns bare `{ installed, isLoggedIn, authMode, email, planType, message }`, with optional `error` on failure. The live result was authenticated `chatgpt`/`plus`. The host calls app-server `account/read`, caches status, and broadcasts `openai-codex:auth-updated` and `openai-codex:auth-login-completed`. The update payload is an auth-service status object (`account`, `requiresOpenaiAuth`, `authMode`, `planType`), not the getter shape. Its notification handler can temporarily retain cached email/plan before a full read. No stable account/workspace ID or selected-session account association is exposed by the examined getter. Missing or failed status must not be treated as authenticated just because a quota cache exists. Main `CodexAuthServiceImpl`, line 290935, and handler 291184.
 
@@ -834,3 +834,29 @@ Mark asked Claude Code to review the GET-226/GET-227 Codex work and then fix wha
 **Claude reset credits (open question).** Mark has a Claude full-reset credit (expiring 2026-12-10), so Claude has an equivalent. Neither Nimbalyst's `parseClaudeUsageResponse` nor `planUsage.ts` reads any credit field, and no one has yet checked whether `/api/oauth/usage` reports it.
 
 Verification: `npm test` passed **448 tests across 26 files**; TypeScript checking and the production build (30 modules) passed. New cases cover: session switch with no new host call; auth change while stopped; steady state of exactly one auth + refresh pair per interval with no throttled readings; a pushed update postponing the next read; a failed refresh staying stale through a throttled retry; each rejection reason without leaking host text; and reset-credit expiry notes. Two controller tests were updated from the old blank/cached return to the live reading and 5-minute timing. Not verified in the running app: the panel was not reloaded or remounted, and no live session switch, push or failure was observed.
+
+## Hidden Claude sessions from `claude-code:check-login` (GET-242, 2026-12-11)
+
+**What happened.** 0.2.0's Claude adapter called `claude-code:check-login` as a change detector for the login. Nimbalyst's handler runs `claudeAgentSdk.query({ prompt: "" })`, then `accountInfo()`, and never interrupts the session. Each call therefore started a full Claude Code agent session in the user's default permission mode with every configured MCP server. On one machine that was 7,337 sessions in ten days (about 730 a day), run from the Nimbalyst install folder, and 442 of them acted on a request the model wrote itself.
+
+**Why about every two minutes.** `AccountMonitor.refresh()` checked identity when `Date.now() - identityCheckedAt >= intervalMs`. The 60 s timer fires a hair under 60 s after the last check, so the gate skipped every other tick. `start()` also reset the gate to `-Infinity`, so every selection boundary forced another check.
+
+**The fix.** `identity()` in `src/lib/providers/claude.ts` now calls `readClaudeSignIn()` in `planUsage.ts`, which reads `.credentials.json` through `read-global-claude-file`: no session, no network.
+
+| File state | `authenticated` | Why |
+| --- | --- | --- |
+| Parses, has `claudeAiOauth.accessToken` | `true` | Signed in |
+| Parses, no token | `false` | Signed out; the card says "Sign in to read account usage" |
+| Missing, empty, unreadable or half-written | `null` | A Keychain-only macOS login has no file, and a file may be mid-write |
+
+The token is never stored or compared. It rotates on refresh, so comparing it would invalidate readings for no reason. The revision is just `signed-in` or `signed-out`.
+
+**What got weaker.** The file carries no account id, so a direct switch from one Claude account to another is no longer seen as an identity change. It shows up at the next usage fetch, within the 60 s cache TTL. The old check compared the email, which is exactly what cost a session each time. Do not restore it.
+
+**Codex is not affected.** `openai-codex:check-login` calls `codexAuthService.getStatus()`, which sends `account/read` to the one long-lived Codex auth process (`ensureChild`). It starts no model turn. It stays on the 5-minute read interval with its 1-minute shared floor.
+
+**Not established.** Whether `claude logout` deletes `.credentials.json` or only removes `claudeAiOauth`. Both read as "not signed in" (`unknown` or `signed-out`), but a real sign-out on the running panel has not been tried.
+
+**Guards.** `src/lib/noLoginSessions.test.ts` runs the real Claude and Codex adapters under the real monitor against a fake host that records channels: no `claude-code:check-login` across ten minutes, five restarts and forced refreshes; sign-out and sign-in still update the card; Codex login at most once per read interval; and a source scan that fails if the channel name appears as a string in non-test code. Hand-built identity stubs would not have caught this, because the harm was in what the host did with the call.
+
+**Upstream.** Report to Nimbalyst: `claude-code:check-login` starts an agent session and never interrupts it, so any caller has the same effect. Observed on Nimbalyst 0.83.0.

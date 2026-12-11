@@ -35,7 +35,7 @@ instead of disappearing.
 - License: MIT, © 2026 Mark Kinkade.
 - Extension id: `com.mkinkade.status-panel`. Preserve it: changing it breaks
   update matching.
-- Current version at the time of this briefing: `0.2.0`.
+- Current version at the time of this briefing: `0.2.1`.
 - Default branch: `master`. Work has been committed directly to master.
 - `Ctrl+Shift+S` toggles the panel through
   `com.mkinkade.status-panel.status-line.toggle`.
@@ -129,7 +129,7 @@ through `window.electronAPI.invoke(channel, ...args)`.
 | Permission mode | `workspace:get-state` → `agentPermissions.permissionMode` (+ `allowAllUsesClassifier`), falling back to `app-settings:get("agentPermissionMode")`. `bypass-all` plus `allowAllUsesClassifier: true` means `Auto`. |
 | Branch / dirty | `git:is-repo`, `git:branches`, `git:get-uncommitted-files`. |
 | Tokens | `session.metadata.tokenUsage`. |
-| Claude usage | `GET https://api.anthropic.com/api/oauth/usage` with header `anthropic-beta: oauth-2025-04-20`, falling back to `claude-usage:get()`. |
+| Claude usage | `GET https://api.anthropic.com/api/oauth/usage` with header `anthropic-beta: oauth-2025-04-20`, falling back to `claude-usage:get()`. Sign-in state comes from `.credentials.json` (`readClaudeSignIn`), never from `claude-code:check-login`. |
 | Codex usage | `openai-codex:check-login` (ChatGPT auth only), then `codex-usage:refresh`; `codex-usage:update` pushes in between. Never `codex-usage:get` (arbitrarily old). Only `source: 'account'` responses are shown; the session-file fallback is rejected. Either call may start Nimbalyst's managed Codex auth app-server; the panel never spawns a client or changes login. |
 
 Refresh through subscriptions to `sessions:session-updated`,
@@ -245,6 +245,13 @@ Preserve these rules:
    `C:\Users\Mark Kinkade\AppData\Local\Microsoft\WindowsApps\pwsh.exe`.
    `powershell.exe` is 5.1; versioned `Program Files\WindowsApps\...` paths break
    on upgrades. Keep task scripts 5.1-parseable: no `??`, `?.`, or ternaries.
+9. **Never invoke `claude-code:check-login`.** Nimbalyst's handler starts a full
+   Claude agent session with an empty prompt and never stops it. 0.2.0 polled it
+   and launched an unattended session roughly every two minutes (GET-242). Read
+   sign-in state from `.credentials.json` through `readClaudeSignIn`. A source
+   guard in `src/lib/noLoginSessions.test.ts` fails if the channel name returns.
+   `openai-codex:check-login` is different: it sends `account/read` to the
+   long-lived Codex auth process and starts no model turn.
 
 ## Release rules
 

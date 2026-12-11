@@ -86,7 +86,7 @@ https://github.com/makinkade/nimbalyst-status-panel
 
 Nimbalyst downloads the latest release and installs it. Re-pasting the same URL upgrades an existing install in place.
 
-Reading your Claude plan usage requires the filesystem permission the extension declares, which is what gates reading your Claude credentials. Plan limits are fetched from Anthropic's usage endpoint; if they are unavailable for any reason the rest of the strip still works and those chips fall back to the last reading, drawn muted.
+Reading your Claude plan usage requires the filesystem permission the extension declares, which is what gates reading your Claude credentials. The panel also reads that file to notice when you sign out or in; it never asks Nimbalyst to check your login, because that call starts a Claude Code session (see 0.2.1). Plan limits are fetched from Anthropic's usage endpoint; if they are unavailable for any reason the rest of the strip still works and those chips fall back to the last reading, drawn muted.
 
 ## Building from source
 

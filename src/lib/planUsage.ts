@@ -309,6 +309,38 @@ async function readAccessToken(): Promise<string | null> {
   }
 }
 
+/** What the credentials file says about being signed in. Never the token itself. */
+export type ClaudeSignIn = 'signed-in' | 'signed-out' | 'unknown';
+
+/**
+ * GET-242: the login check that replaced `claude-code:check-login`.
+ *
+ * That channel starts a full agent session with an empty prompt and never stops
+ * it, so polling it launched an unattended session every couple of minutes. This
+ * reads the same credentials file the usage fetch already reads: no session, no
+ * network. Nimbalyst broadcasts nothing on Claude login or logout (both open a
+ * terminal), so the panel has to look for itself.
+ *
+ * `signed-out` only when the file is present and parses but holds no token.
+ * A missing or unreadable file is `unknown`, not signed out: on macOS the host
+ * prefers the Keychain, so a Keychain-only login has no file at all. A file that
+ * does not parse may be mid-write, so it is `unknown` too.
+ */
+export async function readClaudeSignIn(): Promise<ClaudeSignIn> {
+  const file = await readClaudeFile(CREDENTIALS_FILE);
+  if (!file) return 'unknown';
+  const raw = file.content.trim();
+  if (!raw) return 'unknown';
+  try {
+    const parsed = JSON.parse(raw) as { claudeAiOauth?: { accessToken?: unknown } } | null;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return 'unknown';
+    const token = parsed.claudeAiOauth?.accessToken;
+    return typeof token === 'string' && token ? 'signed-in' : 'signed-out';
+  } catch {
+    return 'unknown';
+  }
+}
+
 // ── The shared cache file ───────────────────────────────────────────────────
 
 /**
